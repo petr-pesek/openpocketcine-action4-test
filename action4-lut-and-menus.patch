@@ -1,0 +1,78 @@
+diff --git a/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/CameraCommandsWire.kt b/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/CameraCommandsWire.kt
+index fa7a72b5..8a8b135a 100644
+--- a/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/CameraCommandsWire.kt
++++ b/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/CameraCommandsWire.kt
+@@ -88,3 +88,4 @@ private val COLOR_KNOWN =
+ fun CameraCommands.wireColorMode(mode: Int, name: String = "", family: String = ""): Int {
+-    if (CameraModel.looksLikeNano(name, family) || CameraModel.looksLikeAction6(name)) {
++    if (CameraModel.looksLikeNano(name, family) || CameraModel.looksLikeAction6(name) ||
++        CameraModel.looksLikeAction4(name)) {
+         return when (mode) {
+@@ -108,3 +109,4 @@ fun CameraCommands.parseColorMode(byte: Int, name: String = "", family: String =
+     if (byte == COLOR_DOLBY_VISION) return -1
+-    if (CameraModel.looksLikeNano(name, family) || CameraModel.looksLikeAction6(name)) {
++    if (CameraModel.looksLikeNano(name, family) || CameraModel.looksLikeAction6(name) ||
++        CameraModel.looksLikeAction4(name)) {
+         return when (byte) {
+diff --git a/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/DjiCaptureCapabilityProfile.kt b/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/DjiCaptureCapabilityProfile.kt
+index 4b9b548b..567e5916 100644
+--- a/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/DjiCaptureCapabilityProfile.kt
++++ b/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/DjiCaptureCapabilityProfile.kt
+@@ -52,2 +52,4 @@ fun CameraModel.Companion.colorModesFor(name: String, family: String): List<Int>
+     }
++    // Action 4 has no HLG and no D-Log.
++    if (looksLikeAction4(name)) return listOf(CameraCommands.COLOR_NORMAL, CameraCommands.COLOR_DLOG_M)
+     val n = name.lowercase().replace(" ", "")
+diff --git a/Android/native-runtime/src/main/kotlin/com/opencapture/opencine/runtime/NativeBackdropFeed.kt b/Android/native-runtime/src/main/kotlin/com/opencapture/opencine/runtime/NativeBackdropFeed.kt
+index 7e284066..d4d44f2b 100644
+--- a/Android/native-runtime/src/main/kotlin/com/opencapture/opencine/runtime/NativeBackdropFeed.kt
++++ b/Android/native-runtime/src/main/kotlin/com/opencapture/opencine/runtime/NativeBackdropFeed.kt
+@@ -39,3 +39,3 @@ class NativeBackdropFeed(context: Context,
+     }
+-    @Synchronized fun invalidate(producer: Any) { if (gate.invalidate(producer)) clear() }
++    @Synchronized fun invalidate(producer: Any) { if (gate.invalidate(producer)) clearIfNotReplaced() }
+     fun updatePlan(producer: Any, plan: FeedEffectsRenderPlan) {
+@@ -116,2 +116,21 @@ class NativeBackdropFeed(context: Context,
+     }
++    /**
++     * A look or raster change retires the sample, but the next one follows within a frame or two.
++     * Dropping it at once flashed the solid plate behind every open panel, so keep it until then.
++     */
++    private fun clearIfNotReplaced() {
++        workingBitmap = null
++        main.post {
++            val stale = image ?: return@post
++            main.postDelayed({
++                if (image === stale) {
++                    image = null
++                    receive(null)
++                }
++            }, STALE_IMAGE_MS)
++        }
++    }
++
++    private companion object { const val STALE_IMAGE_MS = 500L }
++
+     private fun releaseRenderer() { executor.execute { renderer?.close(); renderer = null } }
+diff --git a/Sources/OpenCineDJI/CameraControl+DJIWire.swift b/Sources/OpenCineDJI/CameraControl+DJIWire.swift
+index 07e6d1f5..71983fcc 100644
+--- a/Sources/OpenCineDJI/CameraControl+DJIWire.swift
++++ b/Sources/OpenCineDJI/CameraControl+DJIWire.swift
+@@ -233,3 +233,3 @@ extension ColorMode {
+         guard let model else { return rawValue }
+-        if model.family == .nano || model.isAction6 {
++        if model.family == .nano || model.isAction6 || model.isAction4 {
+             switch self {
+@@ -251,3 +251,3 @@ extension ColorMode {
+     public static func fromWire(_ byte: UInt8, model: CameraModel?) -> ColorMode? {
+-        if let model, model.family == .nano || model.isAction6 {
++        if let model, model.family == .nano || model.isAction6 || model.isAction4 {
+             switch byte {
+diff --git a/Sources/OpenCineDJI/DJICaptureCapabilityProfile.swift b/Sources/OpenCineDJI/DJICaptureCapabilityProfile.swift
+index 01d228b7..7acf2a33 100644
+--- a/Sources/OpenCineDJI/DJICaptureCapabilityProfile.swift
++++ b/Sources/OpenCineDJI/DJICaptureCapabilityProfile.swift
+@@ -116,2 +116,3 @@ extension ColorMode {
+         if model.isAction6 { return action6 }
++        if model.isAction4 { return [.normal, .dLogM] }  // no HLG, no D-Log
+         let n = model.name.lowercased().replacingOccurrences(of: " ", with: "")
