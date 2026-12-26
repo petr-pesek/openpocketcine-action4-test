@@ -1,0 +1,175 @@
+diff --git a/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/DatalinkDriver.kt b/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/DatalinkDriver.kt
+index 6699dbbb..843437c2 100644
+--- a/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/DatalinkDriver.kt
++++ b/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/DatalinkDriver.kt
+@@ -558,2 +558,3 @@ class DatalinkDriver(
+         )
++        if (needsEncoderHeartbeat) registerActionEncoder()
+         // Accept 0x02 on this write, not after an ACK. Recover enables must
+@@ -563,2 +564,26 @@ class DatalinkDriver(
+ 
++    /**
++     * Osmo Action 4: the encoder (`0x28` / `0x48`) streams only while the app keeps it alive.
++     * Commands and timing from Osmo Client docs/PROTOCOL.md 5.6 (MIT).
++     */
++    private val needsEncoderHeartbeat = CameraModel.looksLikeAction4(cameraModel.name)
++
++    private fun registerActionEncoder() {
++        sendCommand(DjiNative.CMD_APP_PRESENCE)
++        triggerActionEncoder()
++    }
++
++    private fun triggerActionEncoder() {
++        sendCommand(DjiNative.CMD_APP_DEVICE_INFO)
++        sendDuml(cmdSet = 0x00, cmdId = 0x82, payload = byteArrayOf(0), flags = 0x80, receiver = RX_ACTION_ENCODER)
++    }
++
++    /** Called every 200 ms once live view was requested: beat, 1 s presence, 2 s trigger. */
++    private fun beatActionEncoder(tick: Int) {
++        val beat = byteArrayOf(1, 0, (tick / 2).toByte(), 0, 0, -1, -1, -1, -1)
++        sendDuml(cmdSet = 0x00, cmdId = 0x4F, payload = beat, receiver = RX_ACTION_ENCODER)
++        if (tick % 5 == 0) sendCommand(DjiNative.CMD_APP_PRESENCE)
++        if (tick % 10 == 0) triggerActionEncoder()
++    }
++
+     /** iOS `DatalinkDriver.exitPlayback`. Live enable ACKs E0 while the body is in playback. */
+@@ -960,2 +985,3 @@ class DatalinkDriver(
+                     var flipTicks = 0
++                    var encoderTicks = 0
+                     while (running.get()) {
+@@ -963,2 +989,8 @@ class DatalinkDriver(
+                         tickGimbalStick()
++                        if (needsEncoderHeartbeat && lastEnableSentElapsed.get() > 0 && !mediaBrowsing.get()) {
++                            encoderTicks += 1
++                            if (encoderTicks % ENCODER_BEAT_ACKS == 0) {
++                                beatActionEncoder(encoderTicks / ENCODER_BEAT_ACKS)
++                            }
++                        }
+                         flipTicks += 1
+@@ -1469,2 +1501,5 @@ class DatalinkDriver(
+         private const val ACK_INTERVAL_MS = 25L
++        /** Action 4 video encoder (type 8, id 2), and its 200 ms beat counted in ACK ticks. */
++        private const val RX_ACTION_ENCODER = 0x48
++        private const val ENCODER_BEAT_ACKS = 8
+         /** Camera ignores 0x09/0xa8 until subscribe is processed. */
+diff --git a/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/DjiCaptureCapabilityProfile.kt b/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/DjiCaptureCapabilityProfile.kt
+index 808c41e1..4b9b548b 100644
+--- a/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/DjiCaptureCapabilityProfile.kt
++++ b/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/DjiCaptureCapabilityProfile.kt
+@@ -23,2 +23,6 @@ fun CameraModel.Companion.looksLikeAction6(name: String): Boolean =
+ 
++/** Osmo Action 4 (BLE `0x0014`). */
++fun CameraModel.Companion.looksLikeAction4(name: String): Boolean =
++    name.lowercase().replace(" ", "").contains("action4")
++
+ fun CameraModel.Companion.looksLikeNano(name: String, family: String = ""): Boolean {
+diff --git a/Sources/OpenCineDJI/CameraModel+DJIProfile.swift b/Sources/OpenCineDJI/CameraModel+DJIProfile.swift
+index 4d900518..80a20753 100644
+--- a/Sources/OpenCineDJI/CameraModel+DJIProfile.swift
++++ b/Sources/OpenCineDJI/CameraModel+DJIProfile.swift
+@@ -10,2 +10,4 @@ extension CameraModel {
+     public var isAction6: Bool { name.lowercased().replacingOccurrences(of: " ", with: "").contains("action6") }
++    /// Osmo Action 4 (BLE `0x0014`). Not the Xtra Edge rebadge, whose datalink differs.
++    public var isAction4: Bool { name.lowercased().replacingOccurrences(of: " ", with: "").contains("action4") }
+     public var usesNanoLiveViewGate: Bool { family == .nano }
+diff --git a/Sources/OpenCineDJI/CameraModel+DJIWire.swift b/Sources/OpenCineDJI/CameraModel+DJIWire.swift
+index 61c1c8f1..e1bd2b50 100644
+--- a/Sources/OpenCineDJI/CameraModel+DJIWire.swift
++++ b/Sources/OpenCineDJI/CameraModel+DJIWire.swift
+@@ -23,2 +23,3 @@ extension CameraModel {
+     /// Pocket, Nano and Action 6 live-view enable is captured (`0x09/0xa8`).
++    /// Action 4 follows Osmo Client's tested start (docs/PROTOCOL.md 5.6).
+     /// Other Action bodies and 360 are not.
+@@ -28,3 +29,3 @@ extension CameraModel {
+         case .other:
+-            if isAction6 { return true }
++            if isAction6 || isAction4 { return true }
+             let n = name.lowercased()
+@@ -35,5 +36,5 @@ extension CameraModel {
+     /// `0x09/0xa8` receiver. Nano (Mimo 2026-08-18) and Action 6 (survey
+-    /// 2026-09-21) are `0x41`; Pocket stays `0x08`.
++    /// 2026-09-21) are `0x41`, as is Action 4 (Osmo Client); Pocket stays `0x08`.
+     public var liveViewEnableReceiver: UInt8 {
+-        family == .nano || isAction6 ? 0x41 : 0x08
++        family == .nano || isAction6 || isAction4 ? 0x41 : 0x08
+     }
+@@ -42,3 +43,3 @@ extension CameraModel {
+     /// absent from every Action 6 Mimo startup.
+-    public var sendsLiveViewPrepare: Bool { !usesNanoLiveViewGate && !isAction6 }
++    public var sendsLiveViewPrepare: Bool { !usesNanoLiveViewGate && !isAction6 && !isAction4 }
+ 
+diff --git a/Sources/OpenCineDJI/HevcDepacketizer.swift b/Sources/OpenCineDJI/HevcDepacketizer.swift
+index 00fa4f79..50a82647 100644
+--- a/Sources/OpenCineDJI/HevcDepacketizer.swift
++++ b/Sources/OpenCineDJI/HevcDepacketizer.swift
+@@ -2,4 +2,4 @@ import Foundation
+ 
+-/// Reassembles Osmo live video. A DJI marker carries a 16-byte header and the
+-/// little-endian encoded byte count. A large Nano picture spans several transport
++/// Reassembles Osmo live video. A DJI marker carries a 16-byte header (12 bytes on
++/// Action 4, told apart by its length byte) and the little-endian encoded byte count. A large Nano picture spans several transport
+ /// groups (byte 16 changes after 63 fragments); only the declared size ends it.
+@@ -11,2 +11,3 @@ public struct HevcDepacketizer: Sendable {
+     private var expectedSize: Int?
++    private var sizedHeaderSize = 16
+     private var sizedBuffer: [UInt8] = []
+@@ -82,2 +83,9 @@ public struct HevcDepacketizer: Sendable {
+ 
++    /// Header length in the low six bits of byte 8: `90` is 16 bytes, Action 4 sends `0C`,
++    /// 12 bytes. Any other value keeps the 16-byte header.
++    private static func headerSize(_ body: ArraySlice<UInt8>) -> Int {
++        guard body.count > 8, body[body.startIndex + 8] & 0x3F == 12 else { return 16 }
++        return 12
++    }
++
+     private static func declaredSize(_ body: ArraySlice<UInt8>) -> Int? {
+@@ -88,3 +96,3 @@ public struct HevcDepacketizer: Sendable {
+         guard count > 0, count <= maxEncodedBytes else { return nil }
+-        return Int(count) + 16
++        return Int(count) + headerSize(body)
+     }
+@@ -100,2 +108,3 @@ public struct HevcDepacketizer: Sendable {
+             expectedSize = declared
++            sizedHeaderSize = Self.headerSize(body)
+             lastSizedSequence = nil
+@@ -119,3 +128,3 @@ public struct HevcDepacketizer: Sendable {
+         guard sizedBuffer.count == expectedSize else { return nil }
+-        let accessUnit = Array(sizedBuffer.dropFirst(16))
++        let accessUnit = Array(sizedBuffer.dropFirst(sizedHeaderSize))
+         sizedBuffer.removeAll(keepingCapacity: true)
+diff --git a/Tests/OpenCineDJITests/Action6Tests.swift b/Tests/OpenCineDJITests/Action6Tests.swift
+index f6ea7217..2591bc00 100644
+--- a/Tests/OpenCineDJITests/Action6Tests.swift
++++ b/Tests/OpenCineDJITests/Action6Tests.swift
+@@ -26,2 +26,5 @@ import Testing
+         #expect(!CameraModel.resolve(modelId: 0x19, name: nil).sendsLiveViewPrepare)
++        let action4 = CameraModel.resolve(modelId: 0x14, name: nil)
++        #expect(action4.usesCapturedLiveEnable && action4.liveViewEnableReceiver == 0x41)
++        #expect(!action4.sendsLiveViewPrepare && !action4.supportsAperture)
+         let action5 = CameraModel.resolve(modelId: 0x15, name: nil)
+diff --git a/Tests/OpenCineDJITests/DeclaredVideoFrameTests.swift b/Tests/OpenCineDJITests/DeclaredVideoFrameTests.swift
+index 7fedb83f..8f19f46d 100644
+--- a/Tests/OpenCineDJITests/DeclaredVideoFrameTests.swift
++++ b/Tests/OpenCineDJITests/DeclaredVideoFrameTests.swift
+@@ -36,2 +36,21 @@ import Testing
+     }
++    /// Action 4: 12-byte picture header, length byte `0C`.
++    @Test func twelveByteHeaderKeepsTheWholePicture() {
++        let picture = [UInt8]([0, 0, 0, 1, 0x40, 0x01]) + [UInt8](repeating: 0xAB, count: 3000)
++        let n = UInt32(picture.count)
++        let header: [UInt8] = [
++            0, 0, 1, 255, UInt8(n & 255), UInt8((n >> 8) & 255), 0, 0, 0x0C, 0, 0, 0,
++        ]
++        let bytes = header + picture
++        var dp = HevcDepacketizer()
++        var output: [[UInt8]] = []
++        for start in stride(from: 0, to: bytes.count, by: 1000) {
++            var p = [UInt8](repeating: 0, count: 20)
++            p[4] = UInt8(start / 1000 * 8)
++            p[6] = 2
++            if let au = dp.feed(p + bytes[start..<min(start + 1000, bytes.count)]) { output.append(au) }
++        }
++        #expect(output == [picture])
++        #expect(dp.droppedIncomplete == 0)
++    }
+     @Test func missingContinuationPacketRejectsWholePictureAndNextFrameRecovers() {
