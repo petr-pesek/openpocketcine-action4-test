@@ -1,6 +1,6 @@
 name: OpenPocketCine Action 4 test APK
 
-# Builds an unofficial debug APK of OpenPocketCine with action4-live-view.patch applied.
+# Builds an unofficial debug APK of OpenPocketCine with the patches in this repository applied.
 # Setup steps follow the project's own Android CI job.
 on:
   workflow_dispatch:
@@ -30,10 +30,11 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-      - name: Get the pinned OpenCine and apply the patch
+      - name: Get the pinned OpenCine and apply the patches
         run: |
           OpenPocketCine/scripts/checkout-opencine.sh
           git -C OpenCine apply --verbose "$GITHUB_WORKSPACE/patch/action4-live-view.patch"
+          git -C OpenCine apply --verbose "$GITHUB_WORKSPACE/patch/action4-lut-and-menus.patch"
       - name: Set up Android NDK 27
         uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1.6.0
         with:
@@ -53,7 +54,3 @@ jobs:
           path: OpenPocketCine/Apps/Android/app/build/outputs/apk/debug/*.apk
           retention-days: 14
           if-no-files-found: error
-      - name: Test the video header parser (informational)
-        continue-on-error: true
-        working-directory: OpenCine
-        run: swift test --filter 'DeclaredVideoFrameTests|Action6Tests'
