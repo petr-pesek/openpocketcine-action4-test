@@ -33,8 +33,7 @@ jobs:
       - name: Get the pinned OpenCine and apply the patches
         run: |
           OpenPocketCine/scripts/checkout-opencine.sh
-          git -C OpenCine apply --verbose "$GITHUB_WORKSPACE/patch/action4-live-view.patch"
-          git -C OpenCine apply --verbose "$GITHUB_WORKSPACE/patch/action4-lut-and-menus.patch"
+          for p in "$GITHUB_WORKSPACE"/patch/*.patch; do git -C OpenCine apply --verbose "$p"; done
       - name: Set up Android NDK 27
         uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1.6.0
         with:
