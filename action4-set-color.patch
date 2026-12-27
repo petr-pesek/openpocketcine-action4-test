@@ -1,0 +1,85 @@
+diff --git a/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/CameraCommandsWire.kt b/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/CameraCommandsWire.kt
+index 8a8b135a..28d894a3 100644
+--- a/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/CameraCommandsWire.kt
++++ b/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/CameraCommandsWire.kt
+@@ -88,2 +88,3 @@ private val COLOR_KNOWN =
+ fun CameraCommands.wireColorMode(mode: Int, name: String = "", family: String = ""): Int {
++    if (CameraModel.looksLikeAction4(name) && mode == COLOR_DLOG_M) return Action4Color.logByte
+     if (CameraModel.looksLikeNano(name, family) || CameraModel.looksLikeAction6(name) ||
+@@ -105,8 +106,33 @@ fun CameraCommands.wireColorMode(mode: Int, name: String = "", family: String =
+ 
++/**
++ * Action 4 offers only Normal and D-Log M, and its D-Log M byte is not the Nano `3D`. Any other
++ * byte it reports is therefore D-Log M; keep that byte, so a SET sends the camera's own value.
++ */
++internal object Action4Color {
++    @Volatile var logByte: Int = 0x3D
++        private set
++    @Volatile private var lastByte = -1
++
++    fun parse(byte: Int): Int {
++        if (byte != lastByte) {
++            lastByte = byte
++            DjiLog.log("notice", "camera", "color", "Action 4 color byte 0x%02X".format(byte))
++        }
++        return when (byte) {
++            0x00 -> CameraCommands.COLOR_NORMAL
++            0x3F -> CameraCommands.COLOR_NORMAL10
++            else -> {
++                logByte = byte
++                CameraCommands.COLOR_DLOG_M
++            }
++        }
++    }
++}
++
+ /** Inverse of [wireColorMode]. */
+ fun CameraCommands.parseColorMode(byte: Int, name: String = "", family: String = ""): Int {
++    if (CameraModel.looksLikeAction4(name)) return Action4Color.parse(byte)
+     // No DJI body reports Dolby Vision: the DJI table leaves it out and reads it as unknown (I-2).
+     if (byte == COLOR_DOLBY_VISION) return -1
+-    if (CameraModel.looksLikeNano(name, family) || CameraModel.looksLikeAction6(name) ||
+-        CameraModel.looksLikeAction4(name)) {
++    if (CameraModel.looksLikeNano(name, family) || CameraModel.looksLikeAction6(name)) {
+         return when (byte) {
+@@ -592,2 +618,3 @@ fun CameraCommands.parseVideoFormats(value: ByteArray): List<VideoFormat> {
+ fun CameraCommands.parseColorModes(value: ByteArray, name: String = "", family: String = ""): List<Int> {
++    if (CameraModel.looksLikeAction4(name)) return emptyList() // publishes no list
+     if (value.size < 5 || value[0] != 0x01.toByte()) return emptyList()
+diff --git a/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/PocketCameraSession.kt b/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/PocketCameraSession.kt
+index 25e2a093..e55409fc 100644
+--- a/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/PocketCameraSession.kt
++++ b/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/PocketCameraSession.kt
+@@ -4548,3 +4548,5 @@ class PocketCameraSession(
+         val allowed =
+-            CaptureWheels.colorWheel(family, live.availableColorModes, cam?.name ?: "")
++            CaptureWheels.colorWheel(family, live.availableColorModes, cam?.name ?: "",
++                // A body without a camera-listed wheel (Action 4) is admitted by its own profile.
++                cam?.captureProfile?.labels ?: com.opencapture.opencine.vocabulary.CameraLabelProfile.standard)
+                 .map { it.first }
+diff --git a/Sources/OpenCineDJI/Commands.swift b/Sources/OpenCineDJI/Commands.swift
+index b5098d1b..fa3370f8 100644
+--- a/Sources/OpenCineDJI/Commands.swift
++++ b/Sources/OpenCineDJI/Commands.swift
+@@ -383,2 +383,7 @@ public enum Commands {
+ 
++    /// `0x02/0x42` with a byte the body itself reported.
++    public static func setColorByte(_ byte: UInt8, seq: UInt16 = 0) -> Duml.Frame {
++        camera(0x42, [byte], seq: seq)
++    }
++
+     /// `0x02/0x24` focus. Single `01`, Continuous `02`.
+diff --git a/Sources/OpenCineDJIAndroid/DjiNativeWire.swift b/Sources/OpenCineDJIAndroid/DjiNativeWire.swift
+index 5a29e91b..1996836a 100644
+--- a/Sources/OpenCineDJIAndroid/DjiNativeWire.swift
++++ b/Sources/OpenCineDJIAndroid/DjiNativeWire.swift
+@@ -552,6 +552,5 @@ public enum DjiNativeWire {
+             // pass a model: extra is already on the wire.
+-            guard let raw = extra.flatMap({ UInt8($0) }), let mode = ColorMode(rawValue: raw) else {
+-                return nil
+-            }
+-            return Commands.setColorMode(mode, seq: seq)
++            // Action 4 D-Log M is a byte the vocabulary does not name; Kotlin learned it from the body.
++            guard let raw = extra.flatMap({ UInt8($0) }) else { return nil }
++            return Commands.setColorByte(raw, seq: seq)
+         case .setFocusMode:
