@@ -1,0 +1,14 @@
+diff --git a/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/CameraCommandsWire.kt b/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/CameraCommandsWire.kt
+index 28d894a3..3ffe86b0 100644
+--- a/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/CameraCommandsWire.kt
++++ b/Android/dji/src/main/kotlin/com/opencapture/opencine/dji/CameraCommandsWire.kt
+@@ -107,3 +107,3 @@ fun CameraCommands.wireColorMode(mode: Int, name: String = "", family: String =
+ /**
+- * Action 4 offers only Normal and D-Log M, and its D-Log M byte is not the Nano `3D`. Any other
++ * Action 4 offers only Normal `00` and D-Log M `34` (reported by a body, 2026-12-27). Any other
+  * byte it reports is therefore D-Log M; keep that byte, so a SET sends the camera's own value.
+@@ -111,3 +111,3 @@ fun CameraCommands.wireColorMode(mode: Int, name: String = "", family: String =
+ internal object Action4Color {
+-    @Volatile var logByte: Int = 0x3D
++    @Volatile var logByte: Int = 0x34
+         private set
