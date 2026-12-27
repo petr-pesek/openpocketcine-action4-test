@@ -1,0 +1,61 @@
+name: Publish test release
+
+# Publishes the APK of an earlier build run as a public pre-release, without rebuilding it.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Build run that holds the tested APK
+        required: true
+        default: "52035414550"
+      tag:
+        description: Release tag
+        required: true
+        default: action4-test-1
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.run_id }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Get OpenPocketCine license files
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: erik-sutton95/OpenPocketCine
+          ref: 8e64db83816fc11759d8bb6c56e1e274f5dcb821
+          path: src
+          persist-credentials: false
+      - name: Publish
+        run: |
+          set -euo pipefail
+          gh run download "$RUN_ID" --name OpenPocketCine-Action4-debug --dir apk
+          file="OpenPocketCine-1.1.0-$TAG-unofficial.apk"
+          mv apk/*.apk "$file"
+          sha256sum "$file" | tee "$file.sha256"
+          cat > notes.md <<'EOF'
+          **Unofficial test build** of [OpenPocketCine](https://github.com/erik-sutton95/OpenPocketCine) 1.1.0 for Android with Osmo Action 4 live view. It is not made or supported by the OpenPocketCine authors or DJI.
+
+          **Works on an Osmo Action 4 with a Motorola Edge 60 Fusion (Android 17):** live view, camera control, switching Normal / D-Log M, Auto LUT. Other phones and cameras are untested.
+
+          **Install**
+          1. Download the `.apk` below. It needs Android 10 or newer on a 64-bit ARM phone.
+          2. It installs as **OpenPocketCine Dev**, next to the Google Play version.
+          3. Fully close DJI Mimo and the original app, then pair the camera.
+
+          It does not update itself. Uninstall it before installing another test build, because each build has a different signature.
+
+          The changes are the `.patch` files in this repository, written with an AI assistant. Discussion: https://github.com/erik-sutton95/OpenPocketCine/discussions/525
+
+          OpenPocketCine is licensed under Apache-2.0; its license and notices are attached. The keepalive follows the protocol notes of [Osmo Client](https://github.com/luisreysan/osmo-client) (MIT).
+          EOF
+          gh release create "$TAG" "$file" "$file.sha256" src/LICENSE src/NOTICE src/THIRD-PARTY-NOTICES.md \
+            --prerelease --title "OpenPocketCine 1.1.0 for Osmo Action 4 (unofficial test build)" --notes-file notes.md
